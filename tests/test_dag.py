@@ -53,3 +53,34 @@ def test_failure_stops_downstream_but_not_other_branches():
 
 def test_unchanged_inputs_are_skipped_and_changes_propagate(tmp_path):
     version, ran = [1], []
+
+    def make():
+        dag = Dag(tmp_path / "state.json")
+        dag.task("load", lambda: ran.append("load"), fingerprint=lambda: version[0])
+        dag.task("report", lambda: ran.append("report"), deps=["load"], fingerprint=lambda: "constant")
+        return dag
+    assert [t["status"] for t in make().run()["tasks"].values()] == ["success", "success"]
+    assert [t["status"] for t in make().run()["tasks"].values()] == ["skipped", "skipped"]          # state survives a new process
+    version[0] = 2
+    assert [t["status"] for t in make().run()["tasks"].values()] == ["success", "success"]          # report reruns because load ran
+    assert ran == ["load", "report", "load", "report"]
+    assert [t["status"] for t in make().run(force=True)["tasks"].values()] == ["success", "success"]
+
+
+def test_a_failed_task_is_not_remembered_as_done(tmp_path):
+    fail = [True]
+
+    def step():
+        if fail[0]:
+            raise RuntimeError("no")
+    make = lambda: Dag(tmp_path / "s.json", sleep=lambda s: None).task("a", step, fingerprint=lambda: 1)
+    assert make().run()["tasks"]["a"]["status"] == "failed"
+    fail[0] = False
+    assert make().run()["tasks"]["a"]["status"] == "success"
+
+
+def test_tasks_without_a_fingerprint_always_run():
+    count = []
+    dag = Dag().task("a", lambda: count.append(1))
+    dag.run(), dag.run()
+    assert len(count) == 2
