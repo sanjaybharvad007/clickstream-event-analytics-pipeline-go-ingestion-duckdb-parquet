@@ -48,3 +48,34 @@ def test_a_session_over_midnight_counts_on_its_start_date(tmp_path):
     wh = build(tmp_path, [event(1, ts=T0 + DAY - 5 * MINUTE), event(2, ts=T0 + DAY + 5 * MINUTE)])
     d = transform.read(wh, "daily").to_dict("records")
     assert [(r["events"], r["active_users"], r["sessions"]) for r in d] == [(1, 1, 1), (1, 1, 0)]
+
+
+def test_daily_counts_distinct_users_and_purchases(tmp_path):
+    wh = build(tmp_path, [event(1, user="a", ts=T0), event(2, user="a", ts=T0 + 1000), event(3, user="b", ts=T0 + 2000, type="purchase", amount=5.0)])
+    d = transform.read(wh, "daily").to_dict("records")[0]
+    assert (d["events"], d["active_users"], d["purchases"], d["revenue_cents"]) == (3, 2, 1, 500)
+
+
+def test_funnel_steps(tmp_path):
+    wh = build(tmp_path, [event(1, user="a", ts=T0), event(2, user="b", ts=T0, type="product_view"),
+                          event(3, user="c", ts=T0, type="product_view"), event(4, user="c", ts=T0 + 1000, type="add_to_cart"),
+                          event(5, user="d", ts=T0, type="product_view"), event(6, user="d", ts=T0 + 1, type="add_to_cart"), event(7, user="d", ts=T0 + 2, type="purchase", amount=1.0)])
+    assert transform.read(wh, "funnel")["sessions"].tolist() == [4, 3, 2, 1]
+
+
+def test_retention_by_cohort(tmp_path):
+    wh = build(tmp_path, [event(1, user="a", ts=T0), event(2, user="a", ts=T0 + DAY), event(3, user="a", ts=T0 + 3 * DAY),
+                          event(4, user="b", ts=T0), event(5, user="c", ts=T0 + DAY)])
+    r = {(str(x["cohort_date"])[:10], x["day_offset"]): (x["users"], x["cohort_size"]) for x in transform.read(wh, "retention").to_dict("records")}
+    assert r == {("2026-01-01", 0): (2, 2), ("2026-01-01", 1): (1, 2), ("2026-01-01", 3): (1, 2), ("2026-01-02", 0): (1, 1)}
+
+
+def test_products_table(tmp_path):
+    wh = build(tmp_path, [event(1, ts=T0, type="product_view", product="x"), event(2, ts=T0 + 1, type="purchase", product="x", amount=3.0),
+                          event(3, ts=T0 + 2, type="product_view", product="y"), event(4, ts=T0 + 3)])
+    p = transform.read(wh, "products").to_dict("records")
+    assert [(r["product_id"], r["views"], r["purchases"], r["revenue_cents"]) for r in p] == [("x", 1, 1, 300), ("y", 1, 0, 0)]
+
+
+raw_events = st.lists(st.tuples(st.integers(0, 3), st.integers(0, 3 * DAY // 1000), st.sampled_from(["page_view", "product_view", "add_to_cart", "purchase"]),
+                                st.integers(1, 50000), st.booleans()), min_size=1, max_size=60)
