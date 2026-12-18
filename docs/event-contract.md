@@ -17,3 +17,37 @@
 
 `POST /v1/events` with either a JSON array of events or one JSON object per line. At most 8 MB.
 If the collector was started with a token: `Authorization: Bearer <token>`.
+
+## Response
+
+| Status | Meaning | What the client should do |
+|---|---|---|
+| 200 | `{"accepted": n, "rejected": m, "errors": [{"index": i, "reason": "..."}]}` | Nothing for accepted events. Rejected events are invalid; resending them unchanged will fail again. |
+| 400 | the body is not JSON events | Fix the client. |
+| 401 | missing or wrong token | Fix the configuration. |
+| 413 | body over the limit | Send smaller batches. |
+| 429 | the write queue is full | Wait for `Retry-After` seconds and send the same request again. |
+| 500 | the events could not be written | Send the same request again. |
+| no answer | unknown whether it was stored | Send the same request again. The batch layer removes the copy. |
+
+Rejection reasons: `missing_event_id`, `missing_user_id`, `field_too_long`, `unknown_type`,
+`timestamp_too_old`, `timestamp_in_future`, `missing_product_id`, `bad_amount`.
+
+## Other endpoints
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /v1/rotate` | seal the current segment now, so the batch layer can read it |
+| `GET /health` | liveness |
+| `GET /metrics` | counters: accepted, written, rejected by reason, requests, throttled, write batches; gauge: queue depth |
+
+## Tables produced
+
+| Table | Grain | Columns |
+|---|---|---|
+| `events` | one row per event id | the fields above, in `events/date=YYYY-MM-DD/events.parquet` |
+| `gold/sessions` | user, session | start and end time, event count, start date, three funnel flags, revenue in cents |
+| `gold/daily` | date | events, active users, sessions started, purchases, revenue in cents |
+| `gold/funnel` | step | sessions reaching the step |
+| `gold/retention` | cohort date, day offset | users active, cohort size |
+| `gold/products` | product | views, carts, purchases, revenue in cents |
