@@ -1,0 +1,7 @@
+# NOT BUILT in the environment this project was developed in.
+FROM python:3.12-slim
+WORKDIR /app
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY eventpipe ./eventpipe
+ENTRYPOINT ["python", "-m", "eventpipe", "run", "--raw", "/data/raw", "--warehouse", "/data/warehouse"]
