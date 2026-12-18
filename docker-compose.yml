@@ -1,0 +1,20 @@
+# NOT RUN in the environment this project was developed in (no Docker daemon there).
+# `docker compose up collector` starts ingestion; `docker compose run --rm batch` runs the pipeline once
+# (schedule it with cron or any scheduler; it is safe to run at any time and as often as wanted).
+services:
+  collector:
+    build: .
+    volumes: [events:/data]
+    ports: ["8080:8080"]
+    environment:
+      INGEST_TOKEN: ${INGEST_TOKEN:-}
+
+  batch:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.batch
+    volumes: [events:/data]
+    profiles: [batch]
+
+volumes:
+  events:
