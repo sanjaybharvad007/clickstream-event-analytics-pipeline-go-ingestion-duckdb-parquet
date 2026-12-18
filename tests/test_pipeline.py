@@ -68,3 +68,30 @@ def test_dashboard_data_matches_the_tables(dirs):
     assert sum(day["revenue_cents"] for day in d["daily"]) == 12 * 950 and all(c["status"] in ("pass", "warn") for c in d["quality"])
     html = (wh / "dashboard.html").read_text()
     assert "__DATA__" not in html and '"active_users"' in html
+
+
+def test_dashboard_script_runs_under_node(dirs, tmp_path):
+    if shutil.which("node") is None:
+        pytest.skip("node is not installed")
+    raw, wh = dirs
+    write_segment(raw, "seg-1", sample())
+    pipeline.run(raw, wh)
+    script = (wh / "dashboard.html").read_text().split("<script>")[1].split("</script>")[0]
+    harness = "const els = {}; global.document = { getElementById: id => els[id] ||= { innerHTML: '', textContent: '' } };\n" + script + \
+              "\nfor (const id of ['tiles','dau','rev','funnel','quality','retention']) if (!els[id].innerHTML) throw new Error('empty ' + id);\nconsole.log('ok');"
+    (tmp_path / "run.js").write_text(harness)
+    assert subprocess.run(["node", str(tmp_path / "run.js")], capture_output=True, text=True).stdout.strip() == "ok"
+
+
+def test_cli_run_verify_quality(dirs, capsys):
+    raw, wh = dirs
+    write_segment(raw, "seg-1", sample(1))
+    assert main(["run", "--raw", str(raw), "--warehouse", str(wh)]) == 0
+    assert main(["quality", "--warehouse", str(wh)]) == 0
+    assert "compact" in capsys.readouterr().out
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
