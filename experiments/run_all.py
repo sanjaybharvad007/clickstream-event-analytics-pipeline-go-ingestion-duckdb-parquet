@@ -171,3 +171,72 @@ def backpressure():
     print(out, flush=True)
     shutil.rmtree(tmp)
     save("backpressure", out)
+
+
+def batch():
+    """The batch side at about a million events: speed, storage, query time, incremental reruns."""
+    tmp = pathlib.Path(tempfile.mkdtemp())
+    raw, truth_path = tmp / "raw", tmp / "truth.json"
+    raw.mkdir()
+    # two deliveries: the first 13 days, then the last day (plus stragglers), as two sets of segments
+    subprocess.run([str(BIN / "loadgen"), "-out", str(tmp / "all.ndjson"), "-users", "20000", "-days", "14", "-dup", "0.02", "-truth", str(truth_path)], check=True, capture_output=True)
+    lines = (tmp / "all.ndjson").read_text().splitlines(keepends=True)
+    cut = int(len(lines) * 13 / 14)
+    (raw / "seg-1.ndjson").write_text("".join(lines[:cut]))
+    out = {"events_in_raw_log": len(lines), "first_delivery": cut}
+    wh = tmp / "wh"
+
+    first = pipeline.run(raw, wh)
+    out["first_run"] = {name: {"status": t["status"], "seconds": t["seconds"]} for name, t in first["tasks"].items()}
+    out["first_run_seconds"] = first["seconds"]
+    out["compact_events_per_second"] = cut / first["tasks"]["compact"]["seconds"]
+    again = pipeline.run(raw, wh)
+    out["rerun_nothing_new"] = {"seconds": again["seconds"], "statuses": sorted({t["status"] for t in again["tasks"].values()})}
+    (raw / "seg-2.ndjson").write_text("".join(lines[cut:]))
+    second = pipeline.run(raw, wh)
+    out["second_run"] = {name: {"status": t["status"], "seconds": t["seconds"]} for name, t in second["tasks"].items()}
+    out["second_run_seconds"] = second["seconds"]
+    out["second_run_dates_rewritten"] = len(second["tasks"]["compact"]["result"]["dates_rewritten"])
+    out["dates_total"] = len(compact.partitions(wh))
+    out["numbers_that_differ_from_truth"] = len(verify.compare(wh, str(truth_path)))
+
+    # storage: the same events as NDJSON, gzip NDJSON and Parquet
+    unique = duckdb.connect().execute(f"SELECT count(*) FROM read_parquet('{compact.events_glob(wh)}')").fetchone()[0]
+    raw_bytes = sum(p.stat().st_size for p in raw.glob("*.ndjson"))
+    with gzip.open(tmp / "all.ndjson.gz", "wb", compresslevel=1) as f:
+        f.write("".join(lines).encode())
+    parquet_bytes = sum(p.stat().st_size for p in (wh / "events").glob("*/events.parquet"))
+    out["storage"] = {"unique_events": unique, "ndjson_bytes_per_event": raw_bytes / len(lines), "gzip_bytes_per_event": (tmp / "all.ndjson.gz").stat().st_size / len(lines),
+                      "parquet_bytes_per_event": parquet_bytes / unique}
+
+    # the same question asked of each format: revenue and distinct users per day
+    question = "SELECT CAST(to_timestamp(ts / 1000) AT TIME ZONE 'UTC' AS DATE) AS d, count(DISTINCT user_id), sum(amount) FROM {src} GROUP BY 1"
+    sources = {"parquet": f"read_parquet('{compact.events_glob(wh)}')",
+               "ndjson": f"read_json('{raw}/*.ndjson', format='newline_delimited', columns={compact.COLUMNS!r})",
+               "gzip_ndjson": f"read_json('{tmp}/all.ndjson.gz', format='newline_delimited', columns={compact.COLUMNS!r})"}
+    out["query_seconds"] = {}
+    for name, src in sources.items():
+        best = min(_timed(lambda: duckdb.connect().execute(question.format(src=src)).fetchall()) for _ in range(3))
+        out["query_seconds"][name] = best
+    one_day = f"SELECT count(*), sum(amount) FROM read_parquet('{compact.events_glob(wh)}', hive_partitioning = true) WHERE date = '2026-01-07'"
+    out["query_seconds"]["parquet_one_date_via_partition"] = min(_timed(lambda: duckdb.connect().execute(one_day).fetchall()) for _ in range(3))
+    print(json.dumps(out, indent=1), flush=True)
+    shutil.rmtree(tmp)
+    save("batch", out)
+
+
+def _timed(fn) -> float:
+    t0 = time.perf_counter()
+    fn()
+    return time.perf_counter() - t0
+
+
+EXPERIMENTS = {"ingestion": ingestion, "durability": durability, "correctness": correctness, "backpressure": backpressure, "batch": batch}
+
+if __name__ == "__main__":
+    build()
+    for name in sys.argv[1:] or list(EXPERIMENTS):
+        t0 = time.time()
+        print(f"== {name}", flush=True)
+        EXPERIMENTS[name]()
+        print(f"   {time.time() - t0:.0f} s", flush=True)
