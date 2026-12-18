@@ -28,3 +28,29 @@ def test_duplicates_within_a_segment_are_dropped(dirs):
     write_segment(raw, "seg-1", [event(1), event(1), event(2), event(1)])
     report = compact.compact(raw, wh)
     assert report["rows_added"] == 2 and report["duplicates_dropped"] == 2 and len(rows(wh)) == 2
+
+
+def test_duplicates_across_runs_are_dropped(dirs):
+    """A client retry can arrive hours later, in a segment absorbed by a later run."""
+    raw, wh = dirs
+    write_segment(raw, "seg-1", [event(1), event(2)])
+    compact.compact(raw, wh)
+    write_segment(raw, "seg-2", [event(2), event(3)])
+    report = compact.compact(raw, wh)
+    assert report["rows_read"] == 2 and report["rows_added"] == 1 and [r[0] for r in rows(wh)] == ["e1", "e2", "e3"]
+
+
+def test_the_first_received_copy_wins(dirs):
+    raw, wh = dirs
+    write_segment(raw, "seg-1", [event(1, received_at=T0 + 9000), event(1, received_at=T0 + 5000), event(1, received_at=T0 + 7000)])
+    compact.compact(raw, wh)
+    assert rows(wh)[0][5] == T0 + 5000
+
+
+def test_rerunning_changes_nothing(dirs):
+    raw, wh = dirs
+    write_segment(raw, "seg-1", [event(i, ts=T0 + i * HOUR) for i in range(40)])
+    first = compact.compact(raw, wh)
+    before = rows(wh)
+    again = compact.compact(raw, wh)
+    assert again["segments"] == 0 and again["version"] == first["version"] == 1 and rows(wh) == before
