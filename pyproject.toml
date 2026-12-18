@@ -1,0 +1,9 @@
+[project]
+name = "eventpipe"
+version = "1.0.0"
+description = "Clickstream analytics: Go collector with a write-ahead log, DuckDB/Parquet batch pipeline, exact-against-truth tests"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
