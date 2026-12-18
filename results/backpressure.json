@@ -1,0 +1,10 @@
+{
+ "queue_requests": 4,
+ "connections": 64,
+ "requests": 7874,
+ "refused_with_429": 1106,
+ "retries": 1106,
+ "failed_requests": 0,
+ "pipeline_ok": true,
+ "numbers_that_differ_from_truth": 0
+}
