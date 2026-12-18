@@ -64,3 +64,26 @@ $("retention").innerHTML = `<tr><th>Cohort</th><th>Users</th>${offsets.map(o => 
   cohorts.map(c => `<tr><td>${c}</td><td>${fmt(DATA.retention.find(r => r.cohort_date === c).cohort_size)}</td>${offsets.map(o => cell(c, o)).join("")}</tr>`).join("");
 </script></body></html>
 """
+
+
+def data(warehouse) -> dict:
+    """Everything the page shows, as plain JSON-able values."""
+    warehouse = pathlib.Path(warehouse)
+    daily = transform.read(warehouse, "daily")
+    retention = transform.read(warehouse, "retention")
+    quality_path, manifest = warehouse / "quality.json", warehouse / "_manifest.json"
+    return {
+        "version": json.loads(manifest.read_text())["version"] if manifest.exists() else 0,
+        "users": int(retention[retention["day_offset"] == 0]["users"].sum()),
+        "daily": [{"date": str(r["date"])[:10], **{k: int(r[k]) for k in ("events", "active_users", "sessions", "purchases", "revenue_cents")}} for r in daily.to_dict("records")],
+        "funnel": [{"name": r["name"], "sessions": int(r["sessions"])} for r in transform.read(warehouse, "funnel").to_dict("records")],
+        "retention": [{"cohort_date": str(r["cohort_date"])[:10], "day_offset": int(r["day_offset"]), "users": int(r["users"]), "cohort_size": int(r["cohort_size"])}
+                      for r in retention.to_dict("records")],
+        "quality": json.loads(quality_path.read_text()) if quality_path.exists() else [],
+    }
+
+
+def render(warehouse) -> pathlib.Path:
+    out = pathlib.Path(warehouse) / "dashboard.html"
+    out.write_text(PAGE.replace("__DATA__", json.dumps(data(warehouse))))
+    return out
