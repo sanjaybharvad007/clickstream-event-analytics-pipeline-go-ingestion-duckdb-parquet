@@ -230,3 +230,64 @@ Eight connections; the collector and the load generator share two cores. No requ
 | on enqueue | 1,000 | 502,393 | 12.7 ms | 49.0 ms |
 
 ![Ingestion](results/figures/ingestion.png)
+
+### Durability under `kill -9`
+
+The collector is killed once a set number of events has been accepted; it is then restarted, the log is
+compacted, and the ids the client saw acknowledged are compared with the ids in the table.
+
+| Acknowledge | Crash | Acknowledged | Acknowledged but lost | Stored but never acknowledged |
+|---|---|---|---|---|
+| after fsync | 1 | 101,036 | 0 | 50 |
+| after fsync | 2 | 140,398 | 0 | 0 |
+| after fsync | 3 | 180,021 | 0 | 99 |
+| after fsync | 4 | 219,630 | 0 | 250 |
+| after fsync | 5 | 260,401 | 0 | 50 |
+| on enqueue | 1 | 100,038 | 0 | 0 |
+| on enqueue | 2 | 140,896 | 0 | 0 |
+| on enqueue | 3 | 180,020 | 0 | 0 |
+| on enqueue | 4 | 221,672 | 50 | 0 |
+| on enqueue | 5 | 259,805 | 742 | 0 |
+
+![Durability](results/figures/durability.png)
+
+### Correctness against the simulator's truth
+
+5,000 users over 14 days: 259,255 distinct events, sent through the collector, shuffled in windows of 5,000.
+
+| Delivered twice | Events sent | Wrong numbers of 79, with dedup | Without dedup | Revenue error without dedup | Session error without dedup |
+|---|---|---|---|---|---|
+| 0% | 259,255 | 0 | 0 | 0.0% | 0.0% |
+| 1% | 261,890 | 0 | 41 | +0.9% | 0.0% |
+| 5% | 272,283 | 0 | 45 | +5.1% | 0.0% |
+| 20% | 310,964 | 0 | 45 | +20.5% | 0.0% |
+
+![Correctness](results/figures/correctness.png)
+
+### Batch layer
+
+20,000 users over 14 days: 1,086,350 lines in the raw log, 1,065,523 distinct events.
+
+| Task | First run (1,008,753 lines) | Second run (77,597 more lines) |
+|---|---|---|
+| compact | 2.02 s | 1.13 s |
+| quality | 0.20 s | 0.23 s |
+| sessions | 0.37 s | 0.45 s |
+| daily | 0.11 s | 0.13 s |
+| funnel | 0.02 s | 0.02 s |
+| retention | 0.10 s | 0.09 s |
+| products | 0.03 s | 0.03 s |
+| dashboard | 0.05 s | 0.05 s |
+| **total** | **2.93 s** | **2.15 s** |
+
+A third run with nothing new: all tasks skipped, 0.3 ms. The final output matched the truth exactly.
+
+### Storage and query speed
+
+| Format | Bytes per event | Daily users and revenue over all events |
+|---|---|---|
+| NDJSON (raw log) | 130 | 244 ms |
+| gzip NDJSON | 19.2 | 346 ms |
+| Parquet, zstd, sorted by user and time | 7.2 | 114 ms |
+
+![Storage and query](results/figures/storage_and_query.png)
