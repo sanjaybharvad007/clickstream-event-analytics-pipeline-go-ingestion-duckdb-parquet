@@ -135,3 +135,38 @@ def test_end_to_end_with_duplicates_and_disorder_is_exact(binaries, tmp_path):
     assert pipeline.run(raw, wh)["ok"]
     assert verify.compare(wh, str(truth)) == []
     assert main(["verify", "--warehouse", str(wh), "--truth", str(truth)]) == 0
+
+
+def test_without_dedup_the_numbers_are_wrong(binaries, tmp_path):
+    raw, wh, truth = tmp_path / "raw", tmp_path / "wh", tmp_path / "truth.json"
+    raw.mkdir()
+    subprocess.run([str(binaries / "loadgen"), "-out", str(raw / "seg-1.ndjson"), "-users", "200", "-days", "5", "-dup", "0.05", "-truth", str(truth)], check=True, capture_output=True)
+    compact.compact(raw, wh, dedup=False)
+    transform.build_sessions(wh)
+    for name, _ in transform.TABLES:
+        transform.build_table(wh, name)
+    differences = dict((what, (expected, got)) for what, expected, got in verify.compare(wh, str(truth)))
+    assert "events" in differences and differences["events"][1] > differences["events"][0]
+    assert "revenue_cents" in differences and "sessions" not in differences     # duplicates inflate sums, not session counts
+
+
+def test_collector_recovers_events_after_being_killed(binaries, tmp_path):
+    """kill -9 in the middle of a load: every acknowledged event must still be there after restart."""
+    raw, acked = tmp_path / "raw", tmp_path / "acked.txt"
+    proc, url = start_collector(binaries, raw, "-segment-mb", "1")
+    load = subprocess.Popen([str(binaries / "loadgen"), "-url", url, "-users", "2000", "-days", "10", "-batch", "100", "-concurrency", "4", "-retries", "0", "-acked", str(acked)],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    wait_for_accepted(url, 20_000)                                      # kill it while the load is in full flow
+    proc.kill()
+    proc.wait()
+    load.wait(60)
+    proc, url = start_collector(binaries, raw)                          # restart: recovery seals what the crash left open
+    proc.send_signal(signal.SIGTERM)
+    proc.wait(10)
+    assert not list(raw.glob("*.open"))
+    wh = tmp_path / "wh"
+    compact.compact(raw, wh)
+    import duckdb
+    stored = {r[0] for r in duckdb.connect().execute(f"SELECT event_id FROM read_parquet('{compact.events_glob(wh)}')").fetchall()}
+    acknowledged = set(acked.read_text().split())
+    assert len(acknowledged) > 0 and acknowledged <= stored
