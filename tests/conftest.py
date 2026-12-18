@@ -23,3 +23,31 @@ def event(i, user="u1", ts=T0, type="page_view", amount=None, product=None, rece
     if amount is not None:
         e["amount"] = amount
     return e
+
+
+def write_segment(raw_dir, name, events, compress=False):
+    """Write events the way the collector does: one JSON object per line in a sealed segment."""
+    raw = pathlib.Path(raw_dir)
+    raw.mkdir(parents=True, exist_ok=True)
+    text = "".join(json.dumps(e) + "\n" for e in events)
+    if compress:
+        with gzip.open(raw / f"{name}.ndjson.gz", "wt") as f:
+            f.write(text)
+    else:
+        (raw / f"{name}.ndjson").write_text(text)
+
+
+@pytest.fixture()
+def dirs(tmp_path):
+    return tmp_path / "raw", tmp_path / "warehouse"
+
+
+@pytest.fixture(scope="session")
+def binaries(tmp_path_factory):
+    """The Go collector and load generator, built once. Tests that need them are skipped without Go."""
+    if shutil.which("go") is None:
+        pytest.skip("Go is not installed")
+    out = tmp_path_factory.mktemp("bin")
+    for name in ("ingestd", "loadgen"):
+        subprocess.run(["go", "build", "-o", str(out / name), f"./cmd/{name}"], cwd=ROOT, check=True)
+    return out
