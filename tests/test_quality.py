@@ -48,3 +48,30 @@ def test_contract_violations_are_caught(dirs):
     compact.compact(raw, wh)
     s = status(quality.run_checks(wh))
     assert s["known_event_types"] == "fail" and s["amount_only_on_purchases"] == "fail" and s["required_fields_present"] == "fail" and s["product_events_have_a_product"] == "fail"
+
+
+def test_a_row_in_the_wrong_partition_is_caught(dirs):
+    raw, wh = dirs
+    good(raw, wh, days=2)
+    wrong = compact.partition_path(wh, "2026-03-01")
+    wrong.parent.mkdir(parents=True)
+    duckdb.connect().execute(f"COPY (SELECT * FROM read_parquet('{compact.partition_path(wh, '2026-01-01')}') LIMIT 3) TO '{wrong}' (FORMAT PARQUET)")
+    checks = {c["check"]: c for c in quality.run_checks(wh)}
+    assert checks["rows_in_the_right_partition"]["status"] == "fail" and checks["rows_in_the_right_partition"]["value"] == 3
+
+
+def test_a_day_with_a_volume_drop_is_a_warning_not_a_failure(dirs):
+    raw, wh = dirs
+    events = [event(d * 1000 + i, ts=T0 + d * DAY + i * 60_000) for d in range(6) for i in range(2 if d == 2 else 40)]
+    write_segment(raw, "seg-1", events)
+    compact.compact(raw, wh)
+    checks = {c["check"]: c for c in quality.run_checks(wh)}
+    assert checks["daily_volume"]["status"] == "warn" and "2026-01-03" in checks["daily_volume"]["detail"] and not quality.failed(list(checks.values()))
+
+
+def test_late_arrivals_warn(dirs):
+    raw, wh = dirs
+    write_segment(raw, "seg-1", [event(i, ts=T0 + i * HOUR, received_at=T0 + i * HOUR + (3 * DAY if i < 5 else 1000)) for i in range(10)])
+    compact.compact(raw, wh)
+    checks = {c["check"]: c for c in quality.run_checks(wh)}
+    assert checks["late_arrivals"]["status"] == "warn" and checks["late_arrivals"]["value"] == 0.5
