@@ -79,3 +79,39 @@ GROUP BY product_id ORDER BY revenue_cents DESC, product_id
 """
 
 TABLES = (("daily", DAILY), ("funnel", FUNNEL), ("retention", RETENTION), ("products", PRODUCTS))
+
+
+def connect(warehouse) -> duckdb.DuckDBPyConnection:
+    """A connection with `events` as a view over the Parquet partitions."""
+    con = duckdb.connect()
+    con.execute(f"CREATE VIEW events AS SELECT * FROM read_parquet('{events_glob(warehouse)}')")
+    return con
+
+
+def build_sessions(warehouse) -> int:
+    gold = pathlib.Path(warehouse) / "gold"
+    gold.mkdir(parents=True, exist_ok=True)
+    con = connect(warehouse)
+    con.execute(f"COPY ({SESSIONS}) TO '{gold / 'sessions.parquet'}' (FORMAT PARQUET)")
+    n = con.execute(f"SELECT count(*) FROM read_parquet('{gold / 'sessions.parquet'}')").fetchone()[0]
+    con.close()
+    return n
+
+
+def build_table(warehouse, name: str) -> int:
+    """Build one gold table. Needs the sessions table to exist."""
+    gold = pathlib.Path(warehouse) / "gold"
+    con = connect(warehouse)
+    con.execute(f"CREATE VIEW sessions AS SELECT * FROM read_parquet('{gold / 'sessions.parquet'}')")
+    con.execute(f"COPY ({dict(TABLES)[name]}) TO '{gold / (name + '.parquet')}' (FORMAT PARQUET)")
+    n = con.execute(f"SELECT count(*) FROM read_parquet('{gold / (name + '.parquet')}')").fetchone()[0]
+    con.close()
+    return n
+
+
+def read(warehouse, name: str):
+    """A gold table as a pandas DataFrame."""
+    con = duckdb.connect()
+    df = con.execute(f"SELECT * FROM read_parquet('{pathlib.Path(warehouse) / 'gold' / (name + '.parquet')}')").df()
+    con.close()
+    return df
