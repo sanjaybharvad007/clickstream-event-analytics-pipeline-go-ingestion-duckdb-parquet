@@ -46,3 +46,30 @@ def sessions(events: list) -> list:
         s["revenue_cents"] = round(s["revenue_cents"])
         s["start_date"] = date_of(s["start_ts"])
     return out
+
+
+def daily(events: list) -> dict:
+    out = defaultdict(lambda: {"events": 0, "users": set(), "sessions": 0, "purchases": 0, "revenue": 0.0})
+    for e in events:
+        d = out[date_of(e["ts"])]
+        d["events"] += 1
+        d["users"].add(e["user_id"])
+        d["purchases"] += e["type"] == "purchase"
+        d["revenue"] += (e.get("amount") or 0) * 100
+    for s in sessions(events):
+        out[s["start_date"]]["sessions"] += 1
+    return {date: {"events": d["events"], "active_users": len(d["users"]), "sessions": d["sessions"], "purchases": d["purchases"], "revenue_cents": round(d["revenue"])}
+            for date, d in out.items()}
+
+
+def retention(events: list) -> dict:
+    """{(cohort_date, day_offset): users}"""
+    days = defaultdict(set)
+    for e in events:
+        days[e["user_id"]].add(date_of(e["ts"]))
+    out = defaultdict(int)
+    for active in days.values():
+        first = min(active)
+        for d in active:
+            out[(first, (d - first).days)] += 1
+    return dict(out)
