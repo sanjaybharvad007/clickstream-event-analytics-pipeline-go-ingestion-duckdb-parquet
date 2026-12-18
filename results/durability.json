@@ -1,0 +1,95 @@
+{
+ "trials": [
+  {
+   "sync": true,
+   "trial": 0,
+   "acknowledged": 101036,
+   "stored": 101086,
+   "acknowledged_but_lost": 0,
+   "stored_but_never_acknowledged": 50,
+   "open_segment_bytes_at_crash": 519556
+  },
+  {
+   "sync": true,
+   "trial": 1,
+   "acknowledged": 140398,
+   "stored": 140398,
+   "acknowledged_but_lost": 0,
+   "stored_but_never_acknowledged": 0,
+   "open_segment_bytes_at_crash": 1467643
+  },
+  {
+   "sync": true,
+   "trial": 2,
+   "acknowledged": 180021,
+   "stored": 180120,
+   "acknowledged_but_lost": 0,
+   "stored_but_never_acknowledged": 99,
+   "open_segment_bytes_at_crash": 2378561
+  },
+  {
+   "sync": true,
+   "trial": 3,
+   "acknowledged": 219630,
+   "stored": 219880,
+   "acknowledged_but_lost": 0,
+   "stored_but_never_acknowledged": 250,
+   "open_segment_bytes_at_crash": 3430325
+  },
+  {
+   "sync": true,
+   "trial": 4,
+   "acknowledged": 260401,
+   "stored": 260451,
+   "acknowledged_but_lost": 0,
+   "stored_but_never_acknowledged": 50,
+   "open_segment_bytes_at_crash": 208073
+  },
+  {
+   "sync": false,
+   "trial": 0,
+   "acknowledged": 100038,
+   "stored": 100038,
+   "acknowledged_but_lost": 0,
+   "stored_but_never_acknowledged": 0,
+   "open_segment_bytes_at_crash": 357407
+  },
+  {
+   "sync": false,
+   "trial": 1,
+   "acknowledged": 140896,
+   "stored": 140896,
+   "acknowledged_but_lost": 0,
+   "stored_but_never_acknowledged": 0,
+   "open_segment_bytes_at_crash": 1506954
+  },
+  {
+   "sync": false,
+   "trial": 2,
+   "acknowledged": 180020,
+   "stored": 180020,
+   "acknowledged_but_lost": 0,
+   "stored_but_never_acknowledged": 0,
+   "open_segment_bytes_at_crash": 2417659
+  },
+  {
+   "sync": false,
+   "trial": 3,
+   "acknowledged": 221672,
+   "stored": 221622,
+   "acknowledged_but_lost": 50,
+   "stored_but_never_acknowledged": 0,
+   "open_segment_bytes_at_crash": 3638008
+  },
+  {
+   "sync": false,
+   "trial": 4,
+   "acknowledged": 259805,
+   "stored": 259063,
+   "acknowledged_but_lost": 742,
+   "stored_but_never_acknowledged": 0,
+   "open_segment_bytes_at_crash": 4197404
+  }
+ ],
+ "note": "SIGKILL only. Data already handed to the operating system survives a process kill with or without fsync; a power failure was not tested."
+}
