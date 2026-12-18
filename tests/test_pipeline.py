@@ -27,3 +27,44 @@ def sample(n_days=4):
             if u % 2 == 0:
                 events += [event(f"{d}-{u}-c", user=f"u{u}", ts=base + 2000, type="add_to_cart"), event(f"{d}-{u}-d", user=f"u{u}", ts=base + 3000, type="purchase", amount=9.5)]
     return events
+
+
+def test_full_run_then_nothing_to_do(dirs):
+    raw, wh = dirs
+    write_segment(raw, "seg-1", sample())
+    first = pipeline.run(raw, wh)
+    assert first["ok"] and set(statuses(first).values()) == {"success"}
+    assert list(statuses(first)) == ["compact", "quality", "sessions", "daily", "funnel", "retention", "products", "dashboard"]
+    assert set(statuses(pipeline.run(raw, wh)).values()) == {"skipped"}
+    assert (wh / "dashboard.html").exists() and (wh / "last_run.json").exists() and (wh / "quality.json").exists()
+
+
+def test_new_segment_triggers_a_rebuild(dirs):
+    raw, wh = dirs
+    write_segment(raw, "seg-1", sample(2))
+    pipeline.run(raw, wh)
+    before = int(transform.read(wh, "daily")["events"].sum())
+    write_segment(raw, "seg-2", [event("late", user="u9", ts=T0 + 5 * HOUR)])
+    report = pipeline.run(raw, wh)
+    assert set(statuses(report).values()) == {"success"} and int(transform.read(wh, "daily")["events"].sum()) == before + 1
+
+
+def test_quality_failure_stops_the_pipeline_before_any_table_is_built(dirs):
+    raw, wh = dirs
+    write_segment(raw, "seg-1", sample(2) + [event("bad", type="refund")])
+    report = pipeline.run(raw, wh)
+    s = statuses(report)
+    assert not report["ok"] and s["compact"] == "success" and s["quality"] == "failed" and "known_event_types" in report["tasks"]["quality"]["error"]
+    assert all(s[name] == "upstream_failed" for name in ("sessions", "daily", "funnel", "retention", "products", "dashboard"))
+    assert not (wh / "gold").exists()
+
+
+def test_dashboard_data_matches_the_tables(dirs):
+    raw, wh = dirs
+    write_segment(raw, "seg-1", sample())
+    pipeline.run(raw, wh)
+    d = dashboard.data(wh)
+    assert d["users"] == 6 and len(d["daily"]) == 4 and [f["sessions"] for f in d["funnel"]] == [24, 24, 12, 12]
+    assert sum(day["revenue_cents"] for day in d["daily"]) == 12 * 950 and all(c["status"] in ("pass", "warn") for c in d["quality"])
+    html = (wh / "dashboard.html").read_text()
+    assert "__DATA__" not in html and '"active_users"' in html
