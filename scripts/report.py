@@ -54,3 +54,53 @@ def durability():
     ax.set_title("Events lost when the collector is killed mid-load", loc="left")
     ax.legend(frameon=False, loc="upper left")
     finish(fig, "durability")
+
+
+def correctness():
+    runs = load("correctness")["runs"]
+    fig, ax = plt.subplots(figsize=(6, 3.8))
+    x = [100 * r["duplicate_rate"] for r in runs]
+    ax.plot(x, [100 * r["without_dedup"]["revenue_error"] for r in runs], "o-", color=ORANGE, lw=2, label="Revenue, no deduplication")
+    ax.plot(x, [100 * r["without_dedup"]["sessions_error"] for r in runs], "o-", color=REF, lw=2, label="Session count, no deduplication")
+    ax.plot(x, [100 * r["with_dedup"]["revenue_error"] for r in runs], "o--", color=BLUE, lw=2, label="Revenue, with deduplication")
+    ax.set_xlabel("Events delivered twice (%)"); ax.set_ylabel("Error against the true value (%)")
+    ax.set_title("What duplicate deliveries do to the numbers", loc="left")
+    ax.legend(frameon=False, loc="upper left")
+    finish(fig, "correctness")
+
+
+def storage():
+    b = load("batch")
+    fig, axes = plt.subplots(1, 2, figsize=(10, 3.6))
+    names = ["NDJSON", "gzip NDJSON", "Parquet (zstd)"]
+    size = [b["storage"][k] for k in ("ndjson_bytes_per_event", "gzip_bytes_per_event", "parquet_bytes_per_event")]
+    secs = [1000 * b["query_seconds"][k] for k in ("ndjson", "gzip_ndjson", "parquet")]
+    for ax, values, unit, title in ((axes[0], size, "Bytes per event", "Storage"), (axes[1], secs, "Milliseconds", "One aggregate query over all events")):
+        ax.bar(names, values, color=[REF, REF, BLUE], width=0.6)
+        ax.grid(axis="x", visible=False)
+        for i, v in enumerate(values):
+            ax.text(i, v, f"{v:.0f}" if v >= 10 else f"{v:.1f}", ha="center", va="bottom", color=INK)
+        ax.set_ylabel(unit); ax.set_title(title, loc="left")
+    finish(fig, "storage_and_query")
+
+
+def summary():
+    i, d, c, b, p = load("ingestion")["runs"], load("durability")["trials"], load("correctness")["runs"], load("batch"), load("backpressure")
+    lines = ["| Measurement | Value |", "|---|---|"]
+    for r in i:
+        lines.append(f"| Ingest, {'sync' if r['sync'] else 'async'}, {r['batch']} events/request | {r['events_per_second']:,.0f} events/s, p50 {r['p50_ms']:.1f} ms, p99 {r['p99_ms']:.1f} ms |")
+    for sync in (True, False):
+        lost = [t["acknowledged_but_lost"] for t in d if t["sync"] == sync]
+        lines.append(f"| Acknowledged events lost in 5 crashes, {'sync' if sync else 'async'} | {lost} |")
+    for r in c:
+        lines.append(f"| Duplicates {100 * r['duplicate_rate']:.0f}%: numbers wrong with / without dedup (of {r['with_dedup']['numbers_checked']}) | {r['with_dedup']['numbers_that_differ']} / {r['without_dedup']['numbers_that_differ']} |")
+    lines.append(f"| Backpressure: requests refused with 429, then lost | {p['refused_with_429']} of {p['requests']}, {p['failed_requests']} |")
+    lines.append(f"| Compaction speed | {b['compact_events_per_second']:,.0f} events/s |")
+    lines.append(f"| Bytes per event: NDJSON / gzip / Parquet | {b['storage']['ndjson_bytes_per_event']:.0f} / {b['storage']['gzip_bytes_per_event']:.1f} / {b['storage']['parquet_bytes_per_event']:.1f} |")
+    (RESULTS / "summary.md").write_text("\n".join(lines) + "\n")
+    print("\n".join(lines))
+
+
+if __name__ == "__main__":
+    for step in (ingestion, durability, correctness, storage, summary):
+        step()
