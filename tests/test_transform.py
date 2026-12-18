@@ -79,3 +79,31 @@ def test_products_table(tmp_path):
 
 raw_events = st.lists(st.tuples(st.integers(0, 3), st.integers(0, 3 * DAY // 1000), st.sampled_from(["page_view", "product_view", "add_to_cart", "purchase"]),
                                 st.integers(1, 50000), st.booleans()), min_size=1, max_size=60)
+
+
+@settings(max_examples=40, deadline=None)
+@given(raw_events)
+def test_sql_equals_the_reference_on_arbitrary_events(tmp_path_factory, rows):
+    """Any events at all, with duplicates and in any order: SQL and plain Python must agree."""
+    events = []
+    for i, (user, seconds, kind, cents, duplicate) in enumerate(rows):
+        e = event(i, user=f"u{user}", ts=T0 + seconds * 1000, type=kind, amount=cents / 100 if kind == "purchase" else None)
+        events.append(e)
+        if duplicate:
+            events.append(dict(e, received_at=e["received_at"] + 5000))
+    tmp = tmp_path_factory.mktemp("prop")
+    wh = build(tmp, events)
+    clean = reference.dedup(events)
+
+    expected = sorted((s["user_id"], s["start_ts"], s["end_ts"], s["events"], s["viewed_product"], s["added_to_cart"], s["purchased"], s["revenue_cents"]) for s in reference.sessions(clean))
+    got = sorted((s["user_id"], s["start_ts"], s["end_ts"], s["events"], bool(s["viewed_product"]), bool(s["added_to_cart"]), bool(s["purchased"]), s["revenue_cents"])
+                 for s in transform.read(wh, "sessions").to_dict("records"))
+    assert got == expected
+
+    daily = {datetime.date.fromisoformat(str(r["date"])[:10]): {k: int(r[k]) for k in ("events", "active_users", "sessions", "purchases", "revenue_cents")}
+             for r in transform.read(wh, "daily").to_dict("records")}
+    assert daily == reference.daily(clean)
+
+    retention = {(datetime.date.fromisoformat(str(r["cohort_date"])[:10]), int(r["day_offset"])): int(r["users"]) for r in transform.read(wh, "retention").to_dict("records")}
+    assert retention == reference.retention(clean)
+    shutil.rmtree(tmp)
