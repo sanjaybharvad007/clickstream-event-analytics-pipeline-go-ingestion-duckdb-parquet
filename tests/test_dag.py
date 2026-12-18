@@ -27,3 +27,29 @@ def test_results_and_status_are_reported():
 
 def test_a_flaky_task_is_retried_with_backoff():
     calls, sleeps = [], []
+
+    def flaky():
+        calls.append(1)
+        if len(calls) < 3:
+            raise IOError("disk busy")
+        return "done"
+    report = Dag(sleep=sleeps.append).task("a", flaky, retries=3, backoff=0.5).run()
+    assert report["ok"] and report["tasks"]["a"]["attempts"] == 3 and sleeps == [0.5, 1.0]
+
+
+def test_failure_stops_downstream_but_not_other_branches():
+    ran = []
+    dag = Dag(sleep=lambda s: None)
+    dag.task("a", lambda: ran.append("a"))
+    dag.task("bad", lambda: 1 / 0, deps=["a"], retries=1)
+    dag.task("after_bad", lambda: ran.append("after_bad"), deps=["bad"])
+    dag.task("far_after_bad", lambda: ran.append("far"), deps=["after_bad"])
+    dag.task("other", lambda: ran.append("other"), deps=["a"])
+    report = dag.run()
+    assert ran == ["a", "other"] and not report["ok"]
+    assert report["tasks"]["bad"]["status"] == "failed" and "ZeroDivisionError" in report["tasks"]["bad"]["error"] and report["tasks"]["bad"]["attempts"] == 2
+    assert report["tasks"]["after_bad"]["status"] == report["tasks"]["far_after_bad"]["status"] == "upstream_failed"
+
+
+def test_unchanged_inputs_are_skipped_and_changes_propagate(tmp_path):
+    version, ran = [1], []
