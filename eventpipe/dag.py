@@ -30,3 +30,32 @@ class Dag:
             raise ValueError(f"task {name!r} is defined twice")
         self.tasks[name] = {"fn": fn, "deps": list(deps), "fingerprint": fingerprint, "retries": retries, "backoff": backoff}
         return self
+
+    def order(self) -> list:
+        """Dependencies first. Ties are broken by definition order, so runs are repeatable."""
+        for name, t in self.tasks.items():
+            for d in t["deps"]:
+                if d not in self.tasks:
+                    raise ValueError(f"task {name!r} depends on unknown task {d!r}")
+        done, out = set(), []
+        while len(out) < len(self.tasks):
+            ready = [n for n, t in self.tasks.items() if n not in done and all(d in done for d in t["deps"])]
+            if not ready:
+                raise CycleError("dependency cycle among: " + ", ".join(sorted(set(self.tasks) - done)))
+            out.append(ready[0])
+            done.add(ready[0])
+        return out
+
+    def _load(self) -> dict:
+        return json.loads(self.state_path.read_text()) if self.state_path and self.state_path.exists() else {}
+
+    def _save(self, state: dict):
+        if self.state_path:
+            self.state_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.state_path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(state, indent=1))
+            os.replace(tmp, self.state_path)
+
+    @staticmethod
+    def _digest(value) -> str:
+        return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
