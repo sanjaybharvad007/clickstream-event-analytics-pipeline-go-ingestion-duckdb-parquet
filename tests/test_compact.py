@@ -54,3 +54,35 @@ def test_rerunning_changes_nothing(dirs):
     before = rows(wh)
     again = compact.compact(raw, wh)
     assert again["segments"] == 0 and again["version"] == first["version"] == 1 and rows(wh) == before
+
+
+def test_a_crash_before_the_manifest_update_is_harmless(dirs):
+    """Simulated by deleting the manifest: the same segments are read again and deduplication absorbs them."""
+    raw, wh = dirs
+    write_segment(raw, "seg-1", [event(i) for i in range(10)])
+    compact.compact(raw, wh)
+    before = rows(wh)
+    (wh / "_manifest.json").unlink()
+    report = compact.compact(raw, wh)
+    assert report["rows_read"] == 10 and report["rows_added"] == 0 and rows(wh) == before
+
+
+def test_late_events_are_merged_into_their_own_date(dirs):
+    raw, wh = dirs
+    write_segment(raw, "seg-1", [event(1, ts=T0 + HOUR), event(2, ts=T0 + DAY + HOUR)])
+    compact.compact(raw, wh)
+    write_segment(raw, "seg-2", [event(3, ts=T0 + 2 * HOUR, received_at=T0 + 3 * DAY)])      # happened on day 1, arrived on day 4
+    report = compact.compact(raw, wh)
+    assert report["dates_rewritten"] == ["2026-01-01"]                                        # day 2 is not touched
+    con = duckdb.connect()
+    assert con.execute(f"SELECT count(*) FROM read_parquet('{compact.partition_path(wh, '2026-01-01')}')").fetchone()[0] == 2
+
+
+def test_gzip_segments_and_recompressed_segments(dirs):
+    raw, wh = dirs
+    write_segment(raw, "seg-1", [event(1)])
+    write_segment(raw, "seg-2", [event(2)], compress=True)
+    assert compact.compact(raw, wh)["rows_added"] == 2
+    (raw / "seg-1.ndjson").unlink()                                                           # the collector compresses it later
+    write_segment(raw, "seg-1", [event(1)], compress=True)
+    assert compact.compact(raw, wh)["segments"] == 0                                          # same segment, not read twice
