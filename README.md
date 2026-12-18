@@ -61,3 +61,59 @@ run where this was built (Docker, Docker Compose, GitHub Actions) are listed und
 Delivery is **at-least-once**: a client that gets no answer sends again, so the raw log can contain an event
 twice. Results are **exactly-once** because the batch layer deduplicates on the event id. These are two
 separate guarantees made by two separate components, and each is tested by breaking the other.
+
+## Technologies
+
+Run and tested here:
+
+| Technology | What it does in this project |
+|---|---|
+| Go (standard library only) | the collector, the simulator and the load generator |
+| `net/http` | the ingestion API |
+| Goroutines and channels | the single-writer queue and group commit |
+| NDJSON | the raw log format, one event per line |
+| gzip | compression of sealed segments in the background |
+| Python 3 | the batch layer |
+| DuckDB (SQL) | reading the raw log, deduplication, every analytics table, the quality checks |
+| Parquet with zstd | the events table and the gold tables |
+| pandas | handing tables to Python code and tests |
+| HTML, CSS, JavaScript, SVG | the dashboard, a single self-contained file |
+| Node.js | runs the dashboard's script in a test |
+| Prometheus text format | the collector's `/metrics` |
+| pytest | 46 Python tests, including ones that drive the real Go binaries |
+| Hypothesis | property test: SQL equals a plain-Python reference on arbitrary events |
+| Go `testing` with the race detector | 27 Go tests |
+| Bash, Make | demo script and task shortcuts |
+| Matplotlib | figures |
+
+Written but not run (see [What was not run](#what-was-not-run)): Docker, Docker Compose, GitHub Actions.
+
+## Quick start
+
+```bash
+pip install -r requirements.txt
+make test          # go vet, 27 Go tests, 46 Python tests
+make demo          # collector + simulated traffic + pipeline + comparison with the truth
+```
+
+By hand:
+
+```bash
+make build
+./bin/ingestd -addr 127.0.0.1:8080 -dir data/raw &
+./bin/loadgen -url http://127.0.0.1:8080 -users 5000 -days 14 -dup 0.02 -truth data/truth.json
+kill -TERM %1                                    # graceful: flushes and seals the last segment
+
+python -m eventpipe run    --raw data/raw --warehouse warehouse
+python -m eventpipe verify --warehouse warehouse --truth data/truth.json      # prints "exact match"
+open warehouse/dashboard.html
+```
+
+Sending an event yourself:
+
+```bash
+curl -s 127.0.0.1:8080/v1/events -d '[{"event_id":"e1","user_id":"u1","ts":1767225600000,"type":"page_view","page":"/"}]'
+# {"accepted":1,"rejected":0}
+```
+
+## Design
