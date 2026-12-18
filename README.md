@@ -117,3 +117,69 @@ curl -s 127.0.0.1:8080/v1/events -d '[{"event_id":"e1","user_id":"u1","ts":17672
 ```
 
 ## Design
+
+### The collector (`ingest/`, `cmd/ingestd`)
+
+`POST /v1/events` takes a JSON array or newline-delimited JSON. Each event is validated against the
+contract (`ingest/event.go`): an id, a user, a timestamp that is neither before 2020 nor more than a day in
+the future, one of four types, a product on product events, a positive amount on purchases and no amount
+anywhere else. Invalid events are rejected individually with a reason; the valid ones in the same request
+are still accepted, and the response says which index failed and why.
+
+Accepted events go to a single writer goroutine through a bounded channel. The writer takes one waiting
+request, then every other request already waiting, writes them all, calls fsync once, and only then wakes
+the HTTP handlers (**group commit**). One fsync therefore covers many requests when the load is high, and
+latency is one fsync when it is low.
+
+If the channel is full, the collector answers `429` with `Retry-After` instead of buffering without limit.
+A collector that accepts faster than it can write eventually runs out of memory and loses everything in it.
+
+`-sync=false` acknowledges as soon as the event is queued, before it is written. It is faster for small
+requests and loses acknowledged events in a crash; both are measured below.
+
+### The log (`ingest/wal.go`)
+
+Events are appended to `seg-<time>-<n>.open`. At 64 MB (configurable) the segment is fsynced, closed and
+renamed to `.ndjson`, and a background goroutine compresses it to `.ndjson.gz` under a temporary name that
+is renamed when complete. Readers only look at sealed names, so the batch layer never sees a half-written
+file, and nothing needs a lock.
+
+After a crash, startup finds `.open` files, cuts off a torn final line if there is one, and seals them. A
+torn line was never acknowledged in durable mode, because acknowledgement comes after fsync.
+
+### The simulator (`simulate/`, `cmd/loadgen`)
+
+Users arrive over the period, come back at their own rate, and half of them stop coming at some point. A
+session is a walk through page view, product view, add to cart and purchase with fixed probabilities. Gaps
+inside a session are capped at 29 minutes and gaps between sessions are at least 31, so the number of
+sessions is unambiguous. While generating, the simulator counts everything the pipeline will later be asked
+for and writes it to `truth.json`. A Go test recounts the truth from the events alone, so the truth is not
+taken on trust either.
+
+`Disorder` then shuffles events within windows and re-sends a chosen fraction at a random later point.
+
+### Compaction (`eventpipe/compact.py`)
+
+Reads the sealed segments not yet listed in a manifest, and for each UTC date they touch writes
+`(existing rows + new rows)`, deduplicated on `event_id`, to a temporary Parquet file that is renamed into
+place. The manifest is written last. If the process dies in between, the next run reads the same segments
+again and deduplication makes that a no-op; a test deletes the manifest to prove it.
+
+### Analytics (`eventpipe/transform.py`)
+
+Five SQL statements. Sessions use the standard pattern: `lag` to get the gap to the user's previous event, a
+running sum of "gap over 30 minutes" as the session number. Daily metrics count a session on the date it
+started. Retention groups users by first active date and counts who is active N days later.
+
+`eventpipe/reference.py` implements sessions, daily metrics and retention again in plain Python loops. It
+is used only by tests, to check the SQL on inputs nobody thought of.
+
+### Quality checks and the task runner
+
+`quality.py` runs nine checks on the events table (unique ids, required fields, known types, amounts only
+on purchases, rows in the right date directory, late arrivals, daily volume). A failed check stops the run
+before any table is built; a warning does not.
+
+`dag.py` is a small task runner: topological order, retries with exponential backoff, "upstream failed"
+propagation that leaves unrelated branches running, and a fingerprint per task so that work whose inputs
+have not changed is skipped.
