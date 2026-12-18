@@ -364,3 +364,60 @@ python scripts/report.py          # figures and results/summary.md
 Single experiments: `python experiments/run_all.py ingestion|durability|correctness|backpressure|batch`.
 Correctness results are deterministic. Throughput depends on the machine. The durability counts depend on
 the instant of the kill and will differ from run to run; the durable mode's zero should not.
+
+## Repository layout
+
+```
+ingest/            Go: event contract, segmented write-ahead log, HTTP server with group commit
+simulate/          Go: user simulator with ground truth, network disorder
+cmd/ingestd/       Go: the collector binary (graceful shutdown)
+cmd/loadgen/       Go: the load generator binary
+eventpipe/
+  compact.py       raw segments -> deduplicated Parquet by date, idempotent
+  transform.py     sessions, daily, funnel, retention, products (SQL)
+  reference.py     the same analytics in plain Python, for tests
+  quality.py       nine data-quality checks
+  dag.py           task runner: order, retries, skip unchanged, failure propagation
+  pipeline.py      the task graph
+  dashboard.py     one self-contained HTML page
+  verify.py        output against truth
+  __main__.py      command line: run, verify, quality
+experiments/run_all.py   every number in this README
+scripts/report.py        figures and summary table
+scripts/demo.sh          the whole system once
+tests/                   46 Python tests
+docs/                    design notes, event contract, runbook
+results/                 JSON results, figures, summary
+```
+
+## Testing
+
+`make test` runs `go vet`, 27 Go tests and 46 Python tests in about 20 seconds.
+
+| Where | What it covers |
+|---|---|
+| `ingest/event_test.go` | every validation rule |
+| `ingest/wal_test.go` | sealing, rotation order, compression, recovery of a torn line, writing after recovery |
+| `ingest/server_test.go` | both body formats, partial accept, malformed bodies, size limit, token, concurrent clients losing nothing in either mode, 429 on a full queue, rotation, metrics, clean shutdown |
+| `simulate/simulate_test.go` | determinism, validity, the truth against an independent recount, disorder keeps every event |
+| `tests/test_compact.py` | partitions, duplicates within and across runs, first copy wins, idempotent reruns, a lost manifest, late events, compressed and re-compressed segments, files still being written |
+| `tests/test_transform.py` | session boundaries (29, 30 and 31 minutes), midnight, funnel, retention, and SQL against the Python reference on arbitrary events (Hypothesis) |
+| `tests/test_quality.py` | each check passing and failing |
+| `tests/test_dag.py` | order, cycles, retries with backoff, failure propagation, skipping, state across processes |
+| `tests/test_pipeline.py` | the pipeline end to end; the real collector and load generator with duplicates and disorder, exact against truth; `kill -9` and recovery; the dashboard script under Node |
+
+The Go tests also pass under `go test -race`. Tests that need Go or Node are skipped when they are not installed.
+
+## References
+
+* M. Kleppmann, *Designing Data-Intensive Applications*, O'Reilly 2017. Chapters 3 (log-structured storage),
+  10 and 11 (batch and stream processing, at-least-once and exactly-once).
+* T. Akidau et al., "The Dataflow Model", VLDB 2015. Event time against processing time, and late data.
+* J. Kreps, "The Log: What every software engineer should know about real-time data's unifying
+  abstraction", 2013.
+* D. DeWitt et al., "Implementation Techniques for Main Memory Database Systems", SIGMOD 1984. Group commit.
+* M. Raasveldt and H. Mühleisen, "DuckDB: an Embeddable Analytical Database", SIGMOD 2019.
+
+## License
+
+MIT
