@@ -1,0 +1,92 @@
+{
+ "runs": [
+  {
+   "duplicate_rate": 0.0,
+   "events_sent": 259255,
+   "unique_events": 259255,
+   "segments": 4,
+   "with_dedup": {
+    "numbers_that_differ": 0,
+    "numbers_checked": 79,
+    "events_error": 0.0,
+    "revenue_error": 0.0,
+    "sessions_error": 0.0,
+    "active_users_error": 0.0
+   },
+   "without_dedup": {
+    "numbers_that_differ": 0,
+    "numbers_checked": 79,
+    "events_error": 0.0,
+    "revenue_error": 0.0,
+    "sessions_error": 0.0,
+    "active_users_error": 0.0
+   }
+  },
+  {
+   "duplicate_rate": 0.01,
+   "events_sent": 261890,
+   "unique_events": 259255,
+   "segments": 5,
+   "with_dedup": {
+    "numbers_that_differ": 0,
+    "numbers_checked": 79,
+    "events_error": 0.0,
+    "revenue_error": 0.0,
+    "sessions_error": 0.0,
+    "active_users_error": 0.0
+   },
+   "without_dedup": {
+    "numbers_that_differ": 41,
+    "numbers_checked": 79,
+    "events_error": 0.01016373840427387,
+    "revenue_error": 0.009101865416623278,
+    "sessions_error": 0.0,
+    "active_users_error": 0.0
+   }
+  },
+  {
+   "duplicate_rate": 0.05,
+   "events_sent": 272283,
+   "unique_events": 259255,
+   "segments": 5,
+   "with_dedup": {
+    "numbers_that_differ": 0,
+    "numbers_checked": 79,
+    "events_error": 0.0,
+    "revenue_error": 0.0,
+    "sessions_error": 0.0,
+    "active_users_error": 0.0
+   },
+   "without_dedup": {
+    "numbers_that_differ": 45,
+    "numbers_checked": 79,
+    "events_error": 0.05025168270621583,
+    "revenue_error": 0.05093403683167552,
+    "sessions_error": 0.0,
+    "active_users_error": 0.0
+   }
+  },
+  {
+   "duplicate_rate": 0.2,
+   "events_sent": 310964,
+   "unique_events": 259255,
+   "segments": 5,
+   "with_dedup": {
+    "numbers_that_differ": 0,
+    "numbers_checked": 79,
+    "events_error": 0.0,
+    "revenue_error": 0.0,
+    "sessions_error": 0.0,
+    "active_users_error": 0.0
+   },
+   "without_dedup": {
+    "numbers_that_differ": 45,
+    "numbers_checked": 79,
+    "events_error": 0.19945227671597454,
+    "revenue_error": 0.20451511634413833,
+    "sessions_error": 0.0,
+    "active_users_error": 0.0
+   }
+  }
+ ]
+}
