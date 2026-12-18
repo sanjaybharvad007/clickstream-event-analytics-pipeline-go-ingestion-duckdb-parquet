@@ -291,3 +291,76 @@ A third run with nothing new: all tasks skipped, 0.3 ms. The final output matche
 | Parquet, zstd, sorted by user and time | 7.2 | 114 ms |
 
 ![Storage and query](results/figures/storage_and_query.png)
+
+## What did not work
+
+* **The crash test was flaky at first.** It killed the collector after a fixed 150 ms. On some runs the
+  load generator had not sent anything yet, so there was nothing to lose and nothing to find, and the test
+  failed on an empty table. It now polls the collector's metrics and kills it once 20,000 events are in.
+* **The same test once ran for two minutes.** After the kill, the load generator retried every remaining
+  request five times with backoff. A `-retries` flag was added and the test uses 0.
+* **A third flaky test, found only by running the suite 30 times.** The end-to-end test asserted that the
+  collector produced at least two segments, with 1.1 MB of events and a 1 MB segment size. Whether a second
+  segment appeared depended on how requests happened to be grouped into writes, and it failed in 5 of 30
+  runs. The test now sends about 3 MB. The system was right each time; the expectation was wrong.
+* **Graceful shutdown had an ordering bug.** `ListenAndServe` returns as soon as shutdown starts, not when
+  the in-flight requests are done, so the write queue could be closed while a handler was still about to use
+  it. No test caught it, because the tests stop the collector when it is idle. The binary now waits for
+  the drain to finish; stopping it under load twice by hand lost no acknowledged event.
+* **Incremental compaction saved little** (finding 9). Rewriting whole date partitions is simple and safe
+  but a few stragglers per date cost as much as a full day. Appending small files per date and merging them
+  occasionally would fix this; it is not built.
+* **Group commit shows only a small effect here** (finding 6), so this repository does not demonstrate the
+  case it was designed for. The mechanism is tested for correctness (many concurrent clients, every event
+  stored once), not shown to be a large win.
+* **The "late arrivals" quality check warns on every simulated run.** The simulator's events are dated
+  January 2026 and received when the test runs, so all of them are "late". It is a warning, so the pipeline
+  continues; on live traffic the check would mean something.
+* **Only the gold tables downstream of a change are meant to rerun, but all of them do.** Every table depends
+  on the one version number of the events table. Rebuilding everything takes under a second at this size, so
+  finer tracking was not worth writing.
+
+## Limitations
+
+* `kill -9` is not a power failure. Data handed to the operating system survives a process kill whether or
+  not fsync was called; what the fast mode lost was still in the collector's own queue. Loss of unsynced
+  data in a power cut is the reason fsync exists and was not tested, because it cannot be on a shared machine.
+* One collector, one disk. There is no replication, so a lost disk loses every event on it. A production
+  system would put a replicated log (Kafka or similar) where the segment directory is.
+* Deduplication keys on `event_id` alone and trusts clients to generate unique ids. Two different events
+  with the same id become one.
+* Deduplication only looks within a date partition. A duplicate carries the same timestamp as its original,
+  so it lands in the same partition; a client that re-sent an event with a changed timestamp would not be caught.
+* Sessions are recomputed over all history on every run. That is 0.4 seconds for a million events and would
+  not be acceptable for a billion; sessions that cross a partition boundary make an incremental version harder.
+* The batch layer is one process on one machine. DuckDB is fast, but this is not a distributed engine.
+* The collector's token check is a single shared secret, compared in plain text, with no TLS.
+* The simulator's behaviour is simple (fixed transition probabilities, no seasonality, no bots). The
+  pipeline is tested for exactness on it, not for insight.
+* Timestamps come from the client and are trusted within wide bounds. There is no correction for skewed clocks.
+* Throughput was measured with client and server competing for two cores, and on a disk whose fsync is fast.
+  The absolute numbers will differ elsewhere, probably in both directions.
+
+## What was not run
+
+There was no Docker daemon and no GitHub in the environment where this was built. These files were written
+carefully but never executed:
+
+* `Dockerfile` (collector) and `deploy/Dockerfile.batch`
+* `docker-compose.yml`
+* `.github/workflows/ci.yml`
+
+The dashboard was not opened in a browser. Its script is executed under Node against a stub document in a
+test, which catches errors in the code but not in the layout. Everything else, including `scripts/demo.sh`,
+was run.
+
+## Reproducing
+
+```bash
+python experiments/run_all.py     # builds the Go binaries, about 2 minutes, writes results/*.json
+python scripts/report.py          # figures and results/summary.md
+```
+
+Single experiments: `python experiments/run_all.py ingestion|durability|correctness|backpressure|batch`.
+Correctness results are deterministic. Throughput depends on the machine. The durability counts depend on
+the instant of the kill and will differ from run to run; the durable mode's zero should not.
