@@ -126,3 +126,48 @@ def durability():
             print(row, flush=True)
             shutil.rmtree(tmp)
     save("durability", out)
+
+
+def correctness():
+    """Does the pipeline reproduce the simulator's answer exactly, at each duplicate rate, with and without deduplication?"""
+    out = {"runs": []}
+    for dup in (0.0, 0.01, 0.05, 0.2):
+        tmp = pathlib.Path(tempfile.mkdtemp())
+        raw, truth_path = tmp / "raw", tmp / "truth.json"
+        with Collector(raw, "-segment-mb", "8") as c:
+            load = loadgen("-url", c.url, "-users", 5000, "-days", 14, "-dup", dup, "-shuffle", 5000, "-truth", truth_path)
+        truth = json.loads(truth_path.read_text())
+        row = {"duplicate_rate": dup, "events_sent": load["events_sent"], "unique_events": load["unique_events"], "segments": len(compact.sealed_segments(raw))}
+        for dedup in (True, False):
+            wh = tmp / f"wh_{dedup}"
+            compact.compact(raw, wh, dedup=dedup)
+            transform.build_sessions(wh)
+            for name, _ in transform.TABLES:
+                transform.build_table(wh, name)
+            differences = verify.compare(wh, truth)
+            daily = transform.read(wh, "daily")
+            funnel = dict(zip(transform.read(wh, "funnel")["name"], transform.read(wh, "funnel")["sessions"]))
+            row["with_dedup" if dedup else "without_dedup"] = {
+                "numbers_that_differ": len(differences), "numbers_checked": 9 + 5 * len(truth["daily"]),
+                "events_error": int(daily["events"].sum()) / truth["events"] - 1, "revenue_error": int(daily["revenue_cents"].sum()) / truth["revenue_cents"] - 1,
+                "sessions_error": int(funnel["session"]) / truth["sessions"] - 1,
+                "active_users_error": int(daily["active_users"].sum()) / sum(d["active_users"] for d in truth["daily"].values()) - 1}
+        out["runs"].append(row)
+        print(row, flush=True)
+        shutil.rmtree(tmp)
+    save("correctness", out)
+
+
+def backpressure():
+    """A collector with a queue of 4 requests under 64 connections: how many requests are refused, and is anything lost?"""
+    tmp = pathlib.Path(tempfile.mkdtemp())
+    raw, truth_path = tmp / "raw", tmp / "truth.json"
+    with Collector(raw, "-queue", "4", "-sync=true") as c:
+        load = loadgen("-url", c.url, "-users", 3000, "-days", 14, "-batch", 20, "-concurrency", 64, "-dup", 0, "-retries", 50, "-truth", truth_path)
+    wh = tmp / "wh"
+    report = pipeline.run(raw, wh)
+    out = {"queue_requests": 4, "connections": 64, "requests": load["requests"], "refused_with_429": load["throttled_429"], "retries": load["retries"],
+           "failed_requests": load["failed_requests"], "pipeline_ok": report["ok"], "numbers_that_differ_from_truth": len(verify.compare(wh, str(truth_path)))}
+    print(out, flush=True)
+    shutil.rmtree(tmp)
+    save("backpressure", out)
