@@ -59,3 +59,41 @@ class Dag:
     @staticmethod
     def _digest(value) -> str:
         return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
+
+    def run(self, force: bool = False) -> dict:
+        state, report, ran, broken = self._load(), {}, set(), set()
+        began = time.perf_counter()
+        for name in self.order():
+            t = self.tasks[name]
+            if any(d in broken for d in t["deps"]):
+                broken.add(name)
+                report[name] = {"status": "upstream_failed", "seconds": 0.0, "attempts": 0}
+                continue
+            digest = self._digest(t["fingerprint"]()) if t["fingerprint"] else None
+            unchanged = digest is not None and state.get(name) == digest and not any(d in ran for d in t["deps"])
+            if unchanged and not force:
+                report[name] = {"status": "skipped", "seconds": 0.0, "attempts": 0}
+                continue
+            t0, attempts, error = time.perf_counter(), 0, None
+            while attempts <= t["retries"]:
+                attempts += 1
+                try:
+                    result = t["fn"]()
+                    error = None
+                    break
+                except Exception as exc:                      # a task may fail in any way; the runner must survive it
+                    error = f"{type(exc).__name__}: {exc}"
+                    if attempts <= t["retries"]:
+                        self.sleep(t["backoff"] * 2 ** (attempts - 1))
+            entry = {"seconds": time.perf_counter() - t0, "attempts": attempts}
+            if error is None:
+                ran.add(name)
+                entry.update(status="success", result=result)
+                # the fingerprint may be changed by the task itself (compaction absorbs segments), so take it again
+                state[name] = self._digest(t["fingerprint"]()) if t["fingerprint"] else None
+                self._save(state)
+            else:
+                broken.add(name)
+                entry.update(status="failed", error=error)
+            report[name] = entry
+        return {"tasks": report, "ok": not broken, "seconds": time.perf_counter() - began}
