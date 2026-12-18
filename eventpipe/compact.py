@@ -29,3 +29,24 @@ def sealed_segments(raw_dir) -> list:
     """Segments the collector has finished writing. Files ending in .open or .tmp are still in progress."""
     raw = pathlib.Path(raw_dir)
     return sorted(str(p) for p in list(raw.glob("*.ndjson")) + list(raw.glob("*.ndjson.gz")))
+
+
+def _segment_key(path: str) -> str:
+    """A segment keeps its identity when the collector compresses it later."""
+    name = pathlib.Path(path).name
+    return name[:-3] if name.endswith(".gz") else name
+
+
+def load_manifest(warehouse) -> dict:
+    path = pathlib.Path(warehouse) / "_manifest.json"
+    return json.loads(path.read_text()) if path.exists() else {"version": 0, "segments": []}
+
+
+def _write_atomically(path: pathlib.Path, text: str):
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(text)
+    os.replace(tmp, path)
+
+
+def partition_path(warehouse, date: str) -> pathlib.Path:
+    return pathlib.Path(warehouse) / "events" / f"date={date}" / "events.parquet"
