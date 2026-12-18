@@ -1,0 +1,96 @@
+{
+ "events_in_raw_log": 1086350,
+ "first_delivery": 1008753,
+ "first_run": {
+  "compact": {
+   "status": "success",
+   "seconds": 2.0209675750002134
+  },
+  "quality": {
+   "status": "success",
+   "seconds": 0.19954642299990155
+  },
+  "sessions": {
+   "status": "success",
+   "seconds": 0.37474706100010735
+  },
+  "daily": {
+   "status": "success",
+   "seconds": 0.11430382400021699
+  },
+  "funnel": {
+   "status": "success",
+   "seconds": 0.021782622000046103
+  },
+  "retention": {
+   "status": "success",
+   "seconds": 0.10252961099968161
+  },
+  "products": {
+   "status": "success",
+   "seconds": 0.030735470999843528
+  },
+  "dashboard": {
+   "status": "success",
+   "seconds": 0.05416372299987415
+  }
+ },
+ "first_run_seconds": 2.927352922999944,
+ "compact_events_per_second": 499143.5847256943,
+ "rerun_nothing_new": {
+  "seconds": 0.0003426949997447082,
+  "statuses": [
+   "skipped"
+  ]
+ },
+ "second_run": {
+  "compact": {
+   "status": "success",
+   "seconds": 1.134428652999759
+  },
+  "quality": {
+   "status": "success",
+   "seconds": 0.2301275899999382
+  },
+  "sessions": {
+   "status": "success",
+   "seconds": 0.44915275699986523
+  },
+  "daily": {
+   "status": "success",
+   "seconds": 0.1310125270001663
+  },
+  "funnel": {
+   "status": "success",
+   "seconds": 0.024328083999989758
+  },
+  "retention": {
+   "status": "success",
+   "seconds": 0.09280542100032108
+  },
+  "products": {
+   "status": "success",
+   "seconds": 0.030894682000052853
+  },
+  "dashboard": {
+   "status": "success",
+   "seconds": 0.04950258999997459
+  }
+ },
+ "second_run_seconds": 2.1516043569999965,
+ "second_run_dates_rewritten": 14,
+ "dates_total": 14,
+ "numbers_that_differ_from_truth": 0,
+ "storage": {
+  "unique_events": 1065523,
+  "ndjson_bytes_per_event": 129.94571454871817,
+  "gzip_bytes_per_event": 19.186403092925854,
+  "parquet_bytes_per_event": 7.217748467184659
+ },
+ "query_seconds": {
+  "parquet": 0.11426748999974734,
+  "ndjson": 0.2439655049997782,
+  "gzip_ndjson": 0.34592289200008963,
+  "parquet_one_date_via_partition": 0.01470131299993227
+ }
+}
