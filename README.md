@@ -183,3 +183,50 @@ before any table is built; a warning does not.
 `dag.py` is a small task runner: topological order, retries with exponential backoff, "upstream failed"
 propagation that leaves unrelated branches running, and a fingerprint per task so that work whose inputs
 have not changed is skipped.
+
+## Findings
+
+1. **Exactly-once results from at-least-once delivery hold up under test.** With up to 20% of events
+   delivered twice and all of them shuffled, every one of 79 numbers (5 metrics for each of 14 days, plus
+   totals and funnel steps) equals the truth.
+2. **Without deduplication, the wrong numbers are the money numbers, and the others look fine.** Event
+   counts and revenue grow by the duplicate rate. Sessions, active users and funnel steps do not move,
+   because a duplicate has the same user and time as its original. A dashboard would look healthy while
+   revenue was overstated by exactly the retry rate.
+3. **Acknowledging after fsync lost nothing in five crashes; acknowledging on enqueue lost events in two of
+   five.** The durable mode also left 0 to 250 events stored that the client never saw acknowledged. The
+   client retries those, which is where duplicates come from, and why finding 1 matters.
+4. **Durability is expensive for single events and free for batches.** At one event per request the durable
+   mode handles 43% of the fast mode's throughput (10,984 against 25,322 events per second). At 100 per
+   request it handles 74%, and at 1,000 there is no measurable difference.
+5. **Batching on the client matters far more than the durability setting.** Going from 1 to 100 events per
+   request raises durable throughput 32 times; switching durability off raises it 2.3 times at best.
+6. **Group commit merged fewer requests than expected.** Each fsync covered about 2.6 requests with 8
+   connections. fsync on this machine is fast enough that the queue rarely builds up. On a disk with slower
+   fsync the same code would merge more; that was not measured.
+7. **Backpressure works without losing anything.** 14% of requests were refused when the queue was cut to 4;
+   the client retried them and the final output was exact.
+8. **Parquet is 18 times smaller than the raw log and 2.7 times smaller than gzip**, and still the fastest
+   to query. Reading one date through its partition directory takes 15 ms against 114 ms for all dates.
+9. **Compaction did not get cheaper for a small late delivery.** Absorbing the last 7% of the log took
+   1.13 s against 2.02 s for the first 93%, because late duplicates were spread over all 14 dates and every
+   partition was rewritten.
+
+## Results
+
+### Ingestion
+
+Eight connections; the collector and the load generator share two cores. No request failed or was throttled.
+
+| Acknowledge | Events per request | Events per second | Median | 99th percentile |
+|---|---|---|---|---|
+| after fsync | 1 | 10,984 | 0.6 ms | 2.2 ms |
+| after fsync | 10 | 79,136 | 0.8 ms | 3.3 ms |
+| after fsync | 100 | 348,441 | 2.1 ms | 4.7 ms |
+| after fsync | 1,000 | 533,864 | 13.3 ms | 37.8 ms |
+| on enqueue | 1 | 25,322 | 0.2 ms | 1.8 ms |
+| on enqueue | 10 | 158,268 | 0.3 ms | 3.3 ms |
+| on enqueue | 100 | 470,191 | 1.3 ms | 6.0 ms |
+| on enqueue | 1,000 | 502,393 | 12.7 ms | 49.0 ms |
+
+![Ingestion](results/figures/ingestion.png)
